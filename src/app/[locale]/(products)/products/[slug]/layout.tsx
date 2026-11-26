@@ -1,8 +1,7 @@
 import type { Metadata } from "next";
-import { getLocale } from "next-intl/server";
 import { buildPageMeta } from "@/lib/seo/meta";
 import { getSiteUrl } from "@/lib/seo/site-url";
-import { getProductById } from "@/data/utils";
+import { getProductById, getProducts } from "@/data/utils";
 import type { Product } from "@/data/types";
 import { JsonLd } from "@/components/JsonLd";
 
@@ -79,13 +78,26 @@ function buildProductJsonLd(product: Product, locale: string, path: string) {
   return [productSchema, breadcrumbSchema];
 }
 
+// 商品ごとのページをビルド時に作る（アクセスのたびにサーバーで描画しない）。
+// 一覧に無い番号（/products/2-foo・/products/02 など）は作らずに 404 を返す
+export const dynamicParams = false;
+
+export async function generateStaticParams({
+  params,
+}: {
+  params: { locale: string };
+}) {
+  return getProducts(params.locale).map((product) => ({
+    slug: String(product.id),
+  }));
+}
+
 export async function generateMetadata({
   params,
 }: {
-  params: Promise<{ slug: string }>;
+  params: Promise<{ locale: string; slug: string }>;
 }): Promise<Metadata> {
-  const { slug } = await params;
-  const locale = await getLocale();
+  const { locale, slug } = await params;
   const path = `/${locale}/products/${slug}`;
   const productId = parseInt(slug, 10);
   const product = getProductById(productId, locale);
@@ -138,10 +150,9 @@ export default async function ProductSlugLayout({
   params,
 }: {
   children: React.ReactNode;
-  params: Promise<{ slug: string }>;
+  params: Promise<{ locale: string; slug: string }>;
 }) {
-  const { slug } = await params;
-  const locale = await getLocale();
+  const { locale, slug } = await params;
   const product = getProductById(parseInt(slug, 10), locale);
 
   if (!product) {

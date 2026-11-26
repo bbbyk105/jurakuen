@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { getLocale } from "next-intl/server";
 import { buildPageMeta } from "@/lib/seo/meta";
 
 const FAQ_JA = [
@@ -29,8 +28,12 @@ function buildFaqJsonLd() {
   };
 }
 
-export async function generateMetadata(): Promise<Metadata> {
-  const locale = await getLocale();
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ locale: string }>;
+}): Promise<Metadata> {
+  const { locale } = await params;
   const path = `/${locale}/recommend/shizuoka-matcha`;
   const isJa = locale === "ja";
   const base = buildPageMeta({

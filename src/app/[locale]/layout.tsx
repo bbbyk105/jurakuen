@@ -130,6 +130,11 @@ const buildSiteJsonLd = (locale: string) => {
   ];
 };
 
+// ja・en のページをビルド時に作る。無いとアクセスのたびにサーバーで描画し、Vercel の CPU を使う
+export function generateStaticParams() {
+  return routing.locales.map((locale) => ({ locale }));
+}
+
 export async function generateMetadata({
   params,
 }: {
