@@ -79,9 +79,8 @@ function buildProductJsonLd(product: Product, locale: string, path: string) {
 }
 
 // 商品ごとのページをビルド時に作る（アクセスのたびにサーバーで描画しない）。
-// 一覧に無い番号（/products/2-foo・/products/02 など）は作らずに 404 を返す
-export const dynamicParams = false;
-
+// dynamicParams = false にはしない。一覧に無い番号がサイト独自の 404（[locale]/not-found.tsx）を通らず、
+// Next.js の既定の 404 になってしまう
 export async function generateStaticParams({
   params,
 }: {

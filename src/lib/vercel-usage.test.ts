@@ -36,8 +36,10 @@ test("商品ページも商品ごとにビルド時に作る", () => {
   );
 });
 
-test("商品ページは一覧に無い番号（/products/2-foo など）を作らず 404 にする", () => {
-  assert.match(
+// dynamicParams = false にすると、一覧に無い番号（/products/999）が [locale]/not-found.tsx を通らず、
+// Next.js の既定の黒い 404 になる（2026-12-04 にプレビューと本番を比べて見つけた）。本番と同じ、サイト独自の 404 を出す
+test("商品ページで一覧に無い番号を開いても、サイト独自の 404 ページを出す（dynamicParams = false にしない）", () => {
+  assert.doesNotMatch(
     read(localeDir, "(products)", "products", "[slug]", "layout.tsx"),
     /export const dynamicParams = false/,
   );
