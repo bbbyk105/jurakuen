@@ -4,17 +4,10 @@ import Stripe from "stripe";
 
 import { products as enProducts } from "@/data/locales/en";
 import { products as jaProducts } from "@/data/locales/ja";
+import { getStripe } from "@/lib/stripe-client";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
-let stripe: Stripe | undefined;
-
-// モジュール読み込み時に初期化すると、キー未設定のビルドで設定収集が落ちる。
-function getStripe(): Stripe {
-  stripe ??= new Stripe(process.env.STRIPE_SECRET_KEY!, {});
-  return stripe;
-}
 
 type Item = { id: number; quantity: number };
 

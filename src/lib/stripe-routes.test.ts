@@ -1,0 +1,94 @@
+import assert from "node:assert/strict";
+import test, { beforeEach, mock } from "node:test";
+import { NextRequest } from "next/server";
+import Stripe from "stripe";
+
+import { GET as getCheckout, POST as postCheckout } from "@/app/api/checkout/route";
+import { GET as getReceiptStatus } from "@/app/api/send-receipt/route";
+
+// Stripe へは通信しない。どのクライアントから呼ばれても受けられるよう、共通のプロトタイプを差し替える
+process.env.STRIPE_SECRET_KEY = "sk_test_123";
+type Sessions = Stripe["checkout"]["sessions"];
+const sessions = Object.getPrototypeOf(new Stripe("sk_test_123").checkout.sessions) as Sessions;
+
+type Client = { getApiField(name: string): unknown };
+const versionOf = (self: unknown) => (self as { _stripe: Client })._stripe.getApiField("version");
+
+beforeEach(() => {
+  mock.restoreAll();
+  mock.method(console, "error", () => {});
+});
+
+test("領収書の状態の確認は、Stripe のエラーの中身を返さない", async () => {
+  const inner = "No such checkout.session: cs_test_x; internal detail";
+  mock.method(sessions, "retrieve", async () => {
+    throw new Stripe.errors.StripeInvalidRequestError({ type: "invalid_request_error", message: inner });
+  });
+  const res = await getReceiptStatus(
+    new NextRequest("https://shop.example.com/api/send-receipt?session_id=cs_test_abcdefgh"),
+  );
+  const body = await res.json();
+  assert.equal(res.status, 400);
+  assert.equal(body.stripeErrorType, "StripeInvalidRequestError");
+  assert.equal(body.error, "領収書の状態を確認できませんでした");
+});
+
+for (const [locale, currency, unitAmount, shipping, country] of [
+  ["ja", "jpy", (price: number) => Math.round(price * 1.1), 660, "JP"],
+  ["en", "usd", (price: number) => Math.round(price * 100), 1500, "US"],
+] as const) {
+  test(`決済の作成: ${locale} の通貨・金額・送料と API の版`, async () => {
+    const { products } = await import(`@/data/locales/${locale}`);
+    const product = products.find((p: { availableForPurchase?: boolean }) => p.availableForPurchase !== false);
+    let version: unknown;
+    const create = mock.method(sessions, "create", async function (this: unknown) {
+      version = versionOf(this);
+      return { url: "https://checkout.example.com/x" };
+    });
+    const res = await postCheckout(
+      new NextRequest("https://shop.example.com/api/checkout", {
+        method: "POST",
+        headers: { referer: `https://shop.example.com/${locale}/cart` },
+        body: JSON.stringify({ items: [{ id: product.id, quantity: 2 }] }),
+      }),
+    );
+    assert.deepEqual([res.status, await res.json()], [200, { url: "https://checkout.example.com/x" }]);
+    const params = create.mock.calls[0].arguments[0] as unknown as Stripe.Checkout.SessionCreateParams;
+    const line = params.line_items![0];
+    assert.equal(line.quantity, 2);
+    assert.equal(line.price_data!.currency, currency);
+    assert.equal(line.price_data!.unit_amount, unitAmount(product.price));
+    assert.equal(params.shipping_options![0].shipping_rate_data!.fixed_amount!.amount, shipping);
+    assert.deepEqual(params.shipping_address_collection!.allowed_countries, [country]);
+    assert.equal(version, "2025-08-27.basil");
+  });
+}
+
+test("決済の確認: 必要な項目だけを返す", async () => {
+  let version: unknown;
+  mock.method(sessions, "retrieve", async function (this: unknown) {
+    version = versionOf(this);
+    return {
+      id: "cs_test_abcdefgh",
+      payment_status: "paid",
+      amount_total: 1000,
+      currency: "jpy",
+      customer_details: { email: "a@example.com", name: "A", phone: "000" },
+      metadata: { locale: "ja" },
+    };
+  });
+  const res = await getCheckout(
+    new NextRequest("https://shop.example.com/api/checkout?session_id=cs_test_abcdefgh"),
+  );
+  assert.deepEqual(await res.json(), {
+    session: {
+      id: "cs_test_abcdefgh",
+      payment_status: "paid",
+      amount_total: 1000,
+      currency: "jpy",
+      customer_details: { email: "a@example.com", name: "A" },
+      metadata: { locale: "ja" },
+    },
+  });
+  assert.equal(version, "2025-08-27.basil");
+});
