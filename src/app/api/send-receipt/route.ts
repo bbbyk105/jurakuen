@@ -29,7 +29,7 @@ export async function GET(req: NextRequest) {
     console.error("[send-receipt] status failed", errorSummary(error));
     if (error instanceof Stripe.errors.StripeError) {
       return NextResponse.json(
-        { error: `Stripe API エラー: ${error.message}`, stripeErrorType: error.type },
+        { error: "領収書の状態を確認できませんでした", stripeErrorType: error.type },
         { status: 400 },
       );
     }
