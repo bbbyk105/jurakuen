@@ -9,8 +9,8 @@ const FujiHeritage = () => {
 
   return (
     <>
-      {/* Sacred Mountain Heritage */}
-      <section className="py-16 md:py-20 lg:py-24 bg-gradient-to-b from-blue-50 to-white">
+      {/* Sacred Mountain Heritage。左右から出す動きが横にはみ出さないよう切る */}
+      <section className="overflow-x-clip py-16 md:py-20 lg:py-24 bg-gradient-to-b from-blue-50 to-white">
         <div className="max-w-5xl mx-auto px-4 md:px-6 lg:px-0 grid md:grid-cols-2 gap-8 md:gap-10 lg:gap-12 items-center">
           <motion.div
             initial={{ opacity: 0, x: -30 }}

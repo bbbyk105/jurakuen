@@ -120,8 +120,9 @@ export default function TeaProduction() {
 
       {/* ===== 製造工程セクション ===== */}
       <div className="bg-white">
+        {/* 左右から出す動きの間、横にはみ出してスクロールできてしまうのを防ぐ */}
         {teaTypesArray.map((tea, teaIndex) => (
-          <section key={tea.id} className="min-h-screen py-20">
+          <section key={tea.id} className="min-h-screen py-20 overflow-x-clip">
             {/* セクションヘッダー */}
             <div className="max-w-7xl mx-auto px-4 mb-16">
               <motion.div
