@@ -9,7 +9,12 @@ import {
   ReactNode,
 } from "react";
 import { Product, CartItem, CartContextType } from "@/types/products";
-import { loadCart, saveCart } from "./cart-storage";
+import {
+  loadCart,
+  removePaidOrder,
+  saveCart,
+  subscribeCart,
+} from "./cart-storage";
 
 const CartContext = createContext<CartContextType>({
   cartItems: [],
@@ -17,6 +22,7 @@ const CartContext = createContext<CartContextType>({
   removeFromCart: () => {},
   updateQuantity: () => {},
   clearCart: () => {},
+  completeOrder: () => {},
   getTotalPrice: () => 0,
   getTotalQuantity: () => 0,
 });
@@ -30,6 +36,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setCartItems(loadCart());
     setHydrated(true);
+    return subscribeCart(() => setCartItems(loadCart()));
   }, []);
 
   useEffect(() => {
@@ -75,9 +82,12 @@ export function CartProvider({ children }: { children: ReactNode }) {
   };
 
   const clearCart = () => {
-    // 保存した分も先に空にする。読み込み（上の useEffect）より前に呼ばれても、復元で戻らないように
-    saveCart([]);
     setCartItems([]);
+  };
+
+  const completeOrder: CartContextType["completeOrder"] = (session) => {
+    const rest = removePaidOrder(session);
+    if (rest) setCartItems(rest);
   };
 
   const getTotalPrice = () => {
@@ -99,6 +109,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
         removeFromCart,
         updateQuantity,
         clearCart,
+        completeOrder,
         getTotalPrice,
         getTotalQuantity,
       }}

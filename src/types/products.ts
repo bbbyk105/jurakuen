@@ -36,6 +36,12 @@ export interface CartContextType {
   removeFromCart: (productId: number) => void;
   updateQuantity: (productId: number, quantity: number) => void;
   clearCart: () => void;
+  /** 支払い済みの注文の分をカートから引く（注文につき一度だけ） */
+  completeOrder: (session: {
+    id: string;
+    payment_status: string;
+    metadata?: Record<string, string> | null;
+  }) => void;
   getTotalPrice: () => number;
   getTotalQuantity: () => number;
 }

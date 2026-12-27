@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import test, { beforeEach } from "node:test";
 
 import type { CartItem } from "@/types/products";
-import { claimPaidCartClear, loadCart, saveCart } from "./cart-storage";
+import {
+  claimPaidCartClear,
+  loadCart,
+  removePaidOrder,
+  saveCart,
+  subscribeCart,
+} from "./cart-storage";
 
 let store: Map<string, string>;
 
@@ -48,4 +54,42 @@ test("保存できないブラウザでは空にしない（記録できず、�
     throw new Error("denied");
   });
   assert.equal(claimPaidCartClear(paid), false);
+});
+
+test("完了画面は、支払い済みの注文の分だけを、保存したカートから一度だけ引く", () => {
+  const other = { product: { id: 9, price: 1 }, quantity: 1 } as unknown as CartItem;
+  const order = { ...paid, metadata: { items: "1:2" } };
+  saveCart([...items, other]);
+  assert.equal(removePaidOrder({ ...order, payment_status: "unpaid" }), null);
+  assert.deepEqual(removePaidOrder(order), [other]);
+  assert.deepEqual(loadCart(), [other]);
+
+  saveCart(items);
+  assert.equal(removePaidOrder(order), null);
+  assert.deepEqual(loadCart(), items);
+});
+
+test("注文の商品が分からない支払い済みの注文では、カートを空にする", () => {
+  saveCart(items);
+  assert.deepEqual(removePaidOrder({ ...paid, metadata: {} }), []);
+  assert.deepEqual(loadCart(), []);
+});
+
+test("別のタブの変更と、「戻る」で復元された画面だけを知らせる", () => {
+  const target = new EventTarget();
+  Object.assign(globalThis, { window: target });
+  let count = 0;
+  const unsubscribe = subscribeCart(() => (count += 1));
+  const fire = (type: string, props: object) => target.dispatchEvent(Object.assign(new Event(type), props));
+
+  fire("storage", { key: "jurakuen-cart" });
+  fire("storage", { key: null });
+  fire("pageshow", { persisted: true });
+  assert.equal(count, 3);
+  fire("storage", { key: "other" });
+  fire("pageshow", { persisted: false });
+  assert.equal(count, 3);
+  unsubscribe();
+  fire("storage", { key: "jurakuen-cart" });
+  assert.equal(count, 3);
 });

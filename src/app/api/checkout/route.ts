@@ -4,6 +4,8 @@ import Stripe from "stripe";
 
 import { products as enProducts } from "@/data/locales/en";
 import { products as jaProducts } from "@/data/locales/ja";
+import { encodeOrderedItems, type OrderedItem } from "@/lib/ordered-items";
+import { inferLocaleFromReferer } from "@/lib/request-locale";
 import { getStripe } from "@/lib/stripe-client";
 
 export const runtime = "nodejs";
@@ -20,20 +22,10 @@ function findProduct(id: number, locale: "ja" | "en") {
   return product;
 }
 
-function inferLocaleFromReferer(req: NextRequest): "ja" | "en" {
-  try {
-    const ref = req.headers.get("referer") || "";
-    const u = new URL(ref);
-    const seg = u.pathname.split("/").filter(Boolean)[0];
-    return seg === "ja" || seg === "en" ? (seg as "ja" | "en") : "ja";
-  } catch {
-    return "ja";
-  }
-}
-
 // 画面に返す文。例外の中身は返さず、サーバーのログにだけ残す
 const MESSAGES = {
   ja: {
+    emptyCart: "カートが空です",
     invalidItem:
       "カートの中に、購入できない商品があります。カートの内容を確認してください。",
     checkoutFailed:
@@ -41,6 +33,7 @@ const MESSAGES = {
     sessionFailed: "注文の情報を取得できませんでした",
   },
   en: {
+    emptyCart: "Your cart is empty.",
     invalidItem:
       "Your cart contains an item that is unavailable. Please check your cart.",
     checkoutFailed:
@@ -60,7 +53,7 @@ export async function POST(req: NextRequest) {
     const items = body?.items ?? [];
 
     if (!Array.isArray(items) || items.length === 0) {
-      return NextResponse.json({ error: "カートが空です" }, { status: 400 });
+      return NextResponse.json({ error: MESSAGES[locale].emptyCart }, { status: 400 });
     }
 
     const origin = req.nextUrl.origin;
@@ -68,6 +61,7 @@ export async function POST(req: NextRequest) {
 
     // 各商品のline_itemsを構築（price_dataで通貨を動的に設定）
     const line_items: Stripe.Checkout.SessionCreateParams.LineItem[] = [];
+    const ordered: OrderedItem[] = [];
 
     for (const item of items) {
       try {
@@ -89,6 +83,8 @@ export async function POST(req: NextRequest) {
           currency === "jpy"
             ? Math.round(product.price * 1.1)
             : Math.round(product.price * 100);
+        const quantity = item.quantity > 0 ? item.quantity : 1;
+        ordered.push({ id: product.id, quantity });
         line_items.push({
           price_data: {
             currency,
@@ -100,7 +96,7 @@ export async function POST(req: NextRequest) {
             },
             unit_amount: unitAmount,
           },
-          quantity: item.quantity > 0 ? item.quantity : 1,
+          quantity,
         });
       } catch (validationError) {
         console.error(`商品ID ${item.id} の検証エラー:`, validationError);
@@ -179,6 +175,8 @@ export async function POST(req: NextRequest) {
         locale,
         created_at: new Date().toISOString(),
         shipping_enabled: "true",
+        // 完了画面で、注文した分だけをカートから引くのに使う
+        items: encodeOrderedItems(ordered),
       },
     });
 
@@ -194,11 +192,12 @@ export async function POST(req: NextRequest) {
 }
 
 export async function GET(req: NextRequest) {
+  const locale = inferLocaleFromReferer(req);
   try {
     const sessionId = new URL(req.url).searchParams.get("session_id");
     if (!sessionId) {
       return NextResponse.json(
-        { error: "session_id パラメータが必要です" },
+        { error: MESSAGES[locale].sessionFailed },
         { status: 400 },
       );
     }
@@ -211,6 +210,7 @@ export async function GET(req: NextRequest) {
       {
         session: {
           id: session.id,
+          status: session.status,
           payment_status: session.payment_status,
           amount_total: session.amount_total,
           currency: session.currency,
@@ -227,7 +227,7 @@ export async function GET(req: NextRequest) {
     console.error("セッション取得エラー:", error);
 
     return NextResponse.json(
-      { error: MESSAGES[inferLocaleFromReferer(req)].sessionFailed },
+      { error: MESSAGES[locale].sessionFailed },
       { status: errorStatus(error) },
     );
   }

@@ -4,14 +4,16 @@
 import { useEffect, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Mail, Check, Loader2 } from "lucide-react";
+import { Mail, Check, Clock, CircleAlert, Loader2 } from "lucide-react";
+import { useLocale } from "next-intl";
 import { useSearchParams } from "next/navigation";
 import { useRouter } from "@/i18n/routing";
 import { useCart } from "@/store/cart";
-import { claimPaidCartClear } from "@/store/cart-storage";
+import { paymentState } from "@/lib/payment-state";
 
 interface SessionData {
   id: string;
+  status?: string | null;
   payment_status: string;
   amount_total: number;
   currency: string;
@@ -25,7 +27,7 @@ interface SessionData {
 export default function SuccessPage() {
   const searchParams = useSearchParams();
   const router = useRouter();
-  const { clearCart } = useCart();
+  const { completeOrder } = useCart();
   const sessionId = searchParams.get("session_id");
 
   const [session, setSession] = useState<SessionData | null>(null);
@@ -37,8 +39,7 @@ export default function SuccessPage() {
     null
   );
 
-  // isJapaneseを安全に計算（sessionがnullの場合も考慮）
-  const isJapanese = session?.metadata?.locale === "ja";
+  const isJapanese = useLocale() === "ja";
 
   useEffect(() => {
     if (!sessionId) return;
@@ -51,16 +52,19 @@ export default function SuccessPage() {
 
         if (!response.ok) {
           const errorData = await response.json();
-          throw new Error(
-            errorData.error || "セッション情報の取得に失敗しました"
-          );
+          throw new Error(errorData.error);
         }
 
         const data = await response.json();
         if (!cancelled) setSession(data.session);
       } catch (err) {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : "エラーが発生しました");
+          setError(
+            (err instanceof Error && err.message) ||
+              (isJapanese
+                ? "注文の情報を取得できませんでした"
+                : "We couldn't load your order details.")
+          );
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -71,12 +75,12 @@ export default function SuccessPage() {
     return () => {
       cancelled = true;
     };
-  }, [sessionId]);
+  }, [sessionId, isJapanese]);
 
-  // 支払いを確かめられたら、カートを空にする
+  // 支払いを確かめられたら、注文した分をカートから引く
   useEffect(() => {
-    if (claimPaidCartClear(session)) clearCart();
-  }, [session, clearCart]);
+    if (session) completeOrder(session);
+  }, [session, completeOrder]);
 
   // Webhook が領収書を送ったかどうかを確認する。ここでは送信しない。
   useEffect(() => {
@@ -148,7 +152,12 @@ export default function SuccessPage() {
 
       if (!response.ok) {
         const errorData = await response.json();
-        throw new Error(errorData.error || "領収書の送信に失敗しました");
+        throw new Error(
+          errorData.error ||
+            (isJapanese
+              ? "領収書の送信に失敗しました"
+              : "Failed to send receipt")
+        );
       }
 
       const data = (await response.json()) as { alreadySent?: boolean };
@@ -182,7 +191,11 @@ export default function SuccessPage() {
     }).format(isJPY ? amount : amount / 100);
   };
 
-  const shownError = sessionId ? error : "セッションIDが見つかりません";
+  const shownError = sessionId
+    ? error
+    : isJapanese
+      ? "注文の情報が見つかりません"
+      : "We couldn't find your order.";
   const shownLoading = Boolean(sessionId) && loading;
 
   if (shownLoading) {
@@ -228,23 +241,63 @@ export default function SuccessPage() {
     );
   }
 
+  const payment = paymentState(session);
+  const view = {
+    paid: {
+      header: "bg-green-50",
+      circle: "bg-green-100",
+      icon: <Check className="h-8 w-8 text-green-600" />,
+      title: "text-green-800",
+      status: "text-green-600",
+      heading: isJapanese
+        ? "ご購入ありがとうございます！"
+        : "Thank you for your purchase!",
+      message: isJapanese
+        ? "決済が正常に完了しました"
+        : "Your payment was successful",
+      label: isJapanese ? "支払い完了" : "Paid",
+    },
+    pending: {
+      header: "bg-gray-50",
+      circle: "bg-gray-200",
+      icon: <Clock className="h-8 w-8 text-gray-700" />,
+      title: "text-gray-900",
+      status: "text-gray-900",
+      heading: isJapanese
+        ? "ご注文を受け付けました"
+        : "We've received your order",
+      message: isJapanese
+        ? "お支払いの確認待ちです。確認できましたら、領収書をメールでお送りします。"
+        : "We're waiting for your payment. We'll email your receipt once it is confirmed.",
+      label: isJapanese ? "入金待ち" : "Awaiting payment",
+    },
+    unconfirmed: {
+      header: "bg-gray-50",
+      circle: "bg-gray-200",
+      icon: <CircleAlert className="h-8 w-8 text-gray-700" />,
+      title: "text-gray-900",
+      status: "text-gray-900",
+      heading: isJapanese
+        ? "お支払いを確認できませんでした"
+        : "We couldn't confirm your payment",
+      message: isJapanese
+        ? "お支払いが完了していない場合は、カートからもう一度お手続きください。"
+        : "If you haven't completed your payment, please check out again from your cart.",
+      label: isJapanese ? "未確認" : "Not confirmed",
+    },
+  }[payment];
+
   return (
     <div className="min-h-screen bg-gray-50 flex items-center justify-center p-4">
       <Card className="w-full max-w-2xl">
-        <CardHeader className="text-center bg-green-50 border-b">
-          <div className="mx-auto w-16 h-16 bg-green-100 rounded-full flex items-center justify-center mb-4">
-            <Check className="h-8 w-8 text-green-600" />
+        <CardHeader className={`text-center ${view.header} border-b`}>
+          <div className={`mx-auto w-16 h-16 ${view.circle} rounded-full flex items-center justify-center mb-4`}>
+            {view.icon}
           </div>
-          <CardTitle className="text-2xl text-green-800">
-            {isJapanese
-              ? "ご購入ありがとうございます！"
-              : "Thank you for your purchase!"}
+          <CardTitle className={`text-2xl ${view.title}`}>
+            {view.heading}
           </CardTitle>
-          <p className="text-gray-600 mt-2">
-            {isJapanese
-              ? "決済が正常に完了しました"
-              : "Your payment was successful"}
-          </p>
+          <p className="text-gray-600 mt-2">{view.message}</p>
         </CardHeader>
 
         <CardContent className="pt-6 space-y-6">
@@ -275,12 +328,8 @@ export default function SuccessPage() {
 
               <div className="flex justify-between">
                 <span>{isJapanese ? "決済ステータス" : "Payment Status"}:</span>
-                <span className="text-green-600 font-semibold">
-                  {session.payment_status === "paid"
-                    ? isJapanese
-                      ? "支払い完了"
-                      : "Paid"
-                    : session.payment_status}
+                <span className={`${view.status} font-semibold`}>
+                  {view.label}
                 </span>
               </div>
 
@@ -293,81 +342,86 @@ export default function SuccessPage() {
             </div>
           </div>
 
-          {/* 領収書送信セクション */}
-          <div className="space-y-4">
-            <h3 className="text-lg font-semibold">
-              {isJapanese ? "領収書" : "Receipt"}
-            </h3>
+          {/* 領収書と発送の案内は、支払いを確かめられたときだけ出す */}
+          {payment === "paid" && (
+            <>
+              {/* 領収書送信セクション */}
+              <div className="space-y-4">
+                <h3 className="text-lg font-semibold">
+                  {isJapanese ? "領収書" : "Receipt"}
+                </h3>
 
-            <div className="bg-blue-50 p-4 rounded-lg">
-              <p className="text-sm text-blue-800 mb-3">
-                {receiptSent
-                  ? isJapanese
-                    ? "領収書をご入力のメールアドレスへ送信しました。届かない場合は迷惑メールフォルダもご確認ください。"
-                    : "Your receipt has been sent to the email address you entered. Please also check your spam folder."
-                  : isJapanese
-                    ? "領収書はお支払い完了時に自動で送信されます。しばらく待っても届かないときだけ、下のボタンを押してください。同じ領収書が二重に送られることはありません。"
-                    : "Your receipt is sent automatically when payment completes. Use the button below only if it does not arrive. The same receipt will not be sent twice."}
-              </p>
-
-              <Button
-                onClick={sendReceiptEmail}
-                disabled={sendingReceipt || receiptSent}
-                className="w-full"
-                variant={receiptSent ? "secondary" : "default"}
-              >
-                {sendingReceipt ? (
-                  <>
-                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                    {isJapanese ? "送信中..." : "Sending..."}
-                  </>
-                ) : receiptSent ? (
-                  <>
-                    <Check className="h-4 w-4 mr-2" />
-                    {redirectCountdown !== null
+                <div className="bg-blue-50 p-4 rounded-lg">
+                  <p className="text-sm text-blue-800 mb-3">
+                    {receiptSent
                       ? isJapanese
-                        ? `送信完了！ ${redirectCountdown}秒後にホームへ移動...`
-                        : `Sent! Redirecting to home in ${redirectCountdown}s...`
+                        ? "領収書をご入力のメールアドレスへ送信しました。届かない場合は迷惑メールフォルダもご確認ください。"
+                        : "Your receipt has been sent to the email address you entered. Please also check your spam folder."
                       : isJapanese
-                      ? "送信済み"
-                      : "Already sent"}
-                  </>
-                ) : (
-                  <>
-                    <Mail className="h-4 w-4 mr-2" />
+                        ? "領収書はお支払い完了時に自動で送信されます。しばらく待っても届かないときだけ、下のボタンを押してください。同じ領収書が二重に送られることはありません。"
+                        : "Your receipt is sent automatically when payment completes. Use the button below only if it does not arrive. The same receipt will not be sent twice."}
+                  </p>
+
+                  <Button
+                    onClick={sendReceiptEmail}
+                    disabled={sendingReceipt || receiptSent}
+                    className="w-full"
+                    variant={receiptSent ? "secondary" : "default"}
+                  >
+                    {sendingReceipt ? (
+                      <>
+                        <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                        {isJapanese ? "送信中..." : "Sending..."}
+                      </>
+                    ) : receiptSent ? (
+                      <>
+                        <Check className="h-4 w-4 mr-2" />
+                        {redirectCountdown !== null
+                          ? isJapanese
+                            ? `送信完了！ ${redirectCountdown}秒後にホームへ移動...`
+                            : `Sent! Redirecting to home in ${redirectCountdown}s...`
+                          : isJapanese
+                          ? "送信済み"
+                          : "Already sent"}
+                      </>
+                    ) : (
+                      <>
+                        <Mail className="h-4 w-4 mr-2" />
+                        {isJapanese
+                          ? "領収書をメールで送信"
+                          : "Send Receipt via Email"}
+                      </>
+                    )}
+                  </Button>
+                </div>
+              </div>
+
+              {/* 次のステップ */}
+              <div className="space-y-4">
+                <h3 className="text-lg font-semibold">
+                  {isJapanese ? "次のステップ" : "What's Next"}
+                </h3>
+
+                <div className="space-y-2 text-sm text-gray-600">
+                  <p>
                     {isJapanese
-                      ? "領収書をメールで送信"
-                      : "Send Receipt via Email"}
-                  </>
-                )}
-              </Button>
-            </div>
-          </div>
-
-          {/* 次のステップ */}
-          <div className="space-y-4">
-            <h3 className="text-lg font-semibold">
-              {isJapanese ? "次のステップ" : "What's Next"}
-            </h3>
-
-            <div className="space-y-2 text-sm text-gray-600">
-              <p>
-                {isJapanese
-                  ? "• 商品の発送準備を開始いたします"
-                  : "• We will begin preparing your order for shipment"}
-              </p>
-              <p>
-                {isJapanese
-                  ? "• 発送完了時に追跡番号をメールでお送りします"
-                  : "• You will receive tracking information via email when shipped"}
-              </p>
-              <p>
-                {isJapanese
-                  ? "• ご不明な点がございましたら、当メールまでお問い合わせください"
-                  : "• Contact our support team if you have any questions"}
-              </p>
-            </div>
-          </div>
+                      ? "• 商品の発送準備を開始いたします"
+                      : "• We will begin preparing your order for shipment"}
+                  </p>
+                  <p>
+                    {isJapanese
+                      ? "• 発送完了時に追跡番号をメールでお送りします"
+                      : "• You will receive tracking information via email when shipped"}
+                  </p>
+                  <p>
+                    {isJapanese
+                      ? "• ご不明な点がございましたら、当メールまでお問い合わせください"
+                      : "• Contact our support team if you have any questions"}
+                  </p>
+                </div>
+              </div>
+            </>
+          )}
         </CardContent>
       </Card>
     </div>
