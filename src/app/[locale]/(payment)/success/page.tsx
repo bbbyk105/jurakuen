@@ -7,6 +7,8 @@ import { Button } from "@/components/ui/button";
 import { Mail, Check, Loader2 } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useRouter } from "@/i18n/routing";
+import { useCart } from "@/store/cart";
+import { claimPaidCartClear } from "@/store/cart-storage";
 
 interface SessionData {
   id: string;
@@ -23,6 +25,7 @@ interface SessionData {
 export default function SuccessPage() {
   const searchParams = useSearchParams();
   const router = useRouter();
+  const { clearCart } = useCart();
   const sessionId = searchParams.get("session_id");
 
   const [session, setSession] = useState<SessionData | null>(null);
@@ -69,6 +72,11 @@ export default function SuccessPage() {
       cancelled = true;
     };
   }, [sessionId]);
+
+  // 支払いを確かめられたら、カートを空にする
+  useEffect(() => {
+    if (claimPaidCartClear(session)) clearCart();
+  }, [session, clearCart]);
 
   // Webhook が領収書を送ったかどうかを確認する。ここでは送信しない。
   useEffect(() => {

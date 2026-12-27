@@ -92,3 +92,60 @@ test("決済の確認: 必要な項目だけを返す", async () => {
   });
   assert.equal(version, "2025-08-27.basil");
 });
+
+// 決済の画面には決まった文だけを返し、例外の中身はサーバーのログにだけ残す
+const INNER = "internal detail sk_test_xxx";
+const stripeError = () =>
+  new Stripe.errors.StripeInvalidRequestError({
+    type: "invalid_request_error",
+    code: "resource_missing",
+    message: INNER,
+  });
+
+for (const [locale, id, expected] of [
+  ["ja", null, "決済画面を開けませんでした。時間をおいて、もう一度お試しください。"],
+  ["en", null, "We couldn't open the checkout page. Please try again later."],
+  ["ja", 999999, "カートの中に、購入できない商品があります。カートの内容を確認してください。"],
+  ["en", 999999, "Your cart contains an item that is unavailable. Please check your cart."],
+] as const) {
+  for (const [kind, error, status] of [
+    ["Stripe", stripeError, 400],
+    ["内部", () => new Error(INNER), 500],
+  ] as const) {
+    if (id && kind === "内部") continue;
+    test(`決済の作成: ${id ? "無い商品" : `${kind}のエラー`}の中身を返さない（${locale}）`, async () => {
+      const { products } = await import(`@/data/locales/${locale}`);
+      const product = products.find((p: { availableForPurchase?: boolean }) => p.availableForPurchase !== false);
+      mock.method(sessions, "create", async () => {
+        throw error();
+      });
+      const res = await postCheckout(
+        new NextRequest("https://shop.example.com/api/checkout", {
+          method: "POST",
+          headers: { referer: `https://shop.example.com/${locale}/cart` },
+          body: JSON.stringify({ items: [{ id: id ?? product.id, quantity: 1 }] }),
+        }),
+      );
+      assert.equal(res.status, status);
+      assert.deepEqual(await res.json(), id ? { error: expected, productId: id } : { error: expected });
+      const logged = (console.error as unknown as { mock: { callCount(): number } }).mock.callCount();
+      assert.equal(logged, 1);
+    });
+  }
+}
+
+for (const [kind, error, status] of [
+  ["Stripe", stripeError, 400],
+  ["内部", () => new Error(INNER), 500],
+] as const) {
+  test(`決済の確認: ${kind}のエラーの中身を返さない`, async () => {
+    mock.method(sessions, "retrieve", async () => {
+      throw error();
+    });
+    const res = await getCheckout(
+      new NextRequest("https://shop.example.com/api/checkout?session_id=cs_test_abcdefgh"),
+    );
+    assert.equal(res.status, status);
+    assert.deepEqual(await res.json(), { error: "注文の情報を取得できませんでした" });
+  });
+}

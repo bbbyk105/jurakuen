@@ -9,38 +9,7 @@ import {
   ReactNode,
 } from "react";
 import { Product, CartItem, CartContextType } from "@/types/products";
-
-const CART_STORAGE_KEY = "jurakuen-cart";
-
-function loadCartFromStorage(): CartItem[] {
-  if (typeof window === "undefined") return [];
-  try {
-    const raw = localStorage.getItem(CART_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (item): item is CartItem =>
-        item &&
-        typeof item === "object" &&
-        "product" in item &&
-        "quantity" in item &&
-        typeof (item as CartItem).product?.id === "number" &&
-        typeof (item as CartItem).quantity === "number",
-    );
-  } catch {
-    return [];
-  }
-}
-
-function saveCartToStorage(items: CartItem[]) {
-  if (typeof window === "undefined") return;
-  try {
-    localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(items));
-  } catch {
-    // ignore
-  }
-}
+import { loadCart, saveCart } from "./cart-storage";
 
 const CartContext = createContext<CartContextType>({
   cartItems: [],
@@ -59,13 +28,13 @@ export function CartProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     // localStorage はマウント後にしか読めない
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setCartItems(loadCartFromStorage());
+    setCartItems(loadCart());
     setHydrated(true);
   }, []);
 
   useEffect(() => {
     if (!hydrated) return;
-    saveCartToStorage(cartItems);
+    saveCart(cartItems);
   }, [cartItems, hydrated]);
 
   const addToCart = (product: Product, quantity = 1) => {
@@ -106,6 +75,8 @@ export function CartProvider({ children }: { children: ReactNode }) {
   };
 
   const clearCart = () => {
+    // 保存した分も先に空にする。読み込み（上の useEffect）より前に呼ばれても、復元で戻らないように
+    saveCart([]);
     setCartItems([]);
   };
 

@@ -31,7 +31,30 @@ function inferLocaleFromReferer(req: NextRequest): "ja" | "en" {
   }
 }
 
+// 画面に返す文。例外の中身は返さず、サーバーのログにだけ残す
+const MESSAGES = {
+  ja: {
+    invalidItem:
+      "カートの中に、購入できない商品があります。カートの内容を確認してください。",
+    checkoutFailed:
+      "決済画面を開けませんでした。時間をおいて、もう一度お試しください。",
+    sessionFailed: "注文の情報を取得できませんでした",
+  },
+  en: {
+    invalidItem:
+      "Your cart contains an item that is unavailable. Please check your cart.",
+    checkoutFailed:
+      "We couldn't open the checkout page. Please try again later.",
+    sessionFailed: "We couldn't load your order details.",
+  },
+} as const;
+
+function errorStatus(error: unknown): number {
+  return error instanceof Stripe.errors.StripeError ? 400 : 500;
+}
+
 export async function POST(req: NextRequest) {
+  const locale = inferLocaleFromReferer(req);
   try {
     const body = (await req.json()) as { items?: Item[] } | null;
     const items = body?.items ?? [];
@@ -41,7 +64,6 @@ export async function POST(req: NextRequest) {
     }
 
     const origin = req.nextUrl.origin;
-    const locale = inferLocaleFromReferer(req);
     const currency = locale === "ja" ? "jpy" : "usd";
 
     // 各商品のline_itemsを構築（price_dataで通貨を動的に設定）
@@ -84,14 +106,7 @@ export async function POST(req: NextRequest) {
         console.error(`商品ID ${item.id} の検証エラー:`, validationError);
 
         return NextResponse.json(
-          {
-            error:
-              validationError instanceof Error
-                ? validationError.message
-                : `商品ID ${item.id} の設定に問題があります`,
-            productId: item.id,
-            action: "商品データまたはStripe設定を確認してください",
-          },
+          { error: MESSAGES[locale].invalidItem, productId: item.id },
           { status: 400 },
         );
       }
@@ -171,33 +186,9 @@ export async function POST(req: NextRequest) {
   } catch (error: unknown) {
     console.error("チェックアウトセッション作成エラー:", error);
 
-    // Stripeエラーの詳細なハンドリング
-    if (error instanceof Stripe.errors.StripeError) {
-      return NextResponse.json(
-        {
-          error: `Stripe API エラー: ${error.message}`,
-          stripeErrorType: error.type,
-          stripeErrorCode: error.code,
-        },
-        { status: 400 },
-      );
-    }
-
-    const message =
-      error &&
-      typeof error === "object" &&
-      "message" in error &&
-      typeof (error as { message: unknown }).message === "string"
-        ? (error as { message: string }).message
-        : "チェックアウトセッションの作成に失敗しました";
-
     return NextResponse.json(
-      {
-        error: message,
-        suggestion:
-          "商品データのstripePriceId設定を確認するか、Stripeダッシュボードで価格を作成してください",
-      },
-      { status: 500 },
+      { error: MESSAGES[locale].checkoutFailed },
+      { status: errorStatus(error) },
     );
   }
 }
@@ -235,24 +226,9 @@ export async function GET(req: NextRequest) {
   } catch (error: unknown) {
     console.error("セッション取得エラー:", error);
 
-    if (error instanceof Stripe.errors.StripeError) {
-      return NextResponse.json(
-        {
-          error: `Stripeセッション取得エラー: ${error.message}`,
-          stripeErrorType: error.type,
-        },
-        { status: 400 },
-      );
-    }
-
-    const message =
-      error &&
-      typeof error === "object" &&
-      "message" in error &&
-      typeof (error as { message: unknown }).message === "string"
-        ? (error as { message: string }).message
-        : "セッション情報の取得に失敗しました";
-
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json(
+      { error: MESSAGES[inferLocaleFromReferer(req)].sessionFailed },
+      { status: errorStatus(error) },
+    );
   }
 }
