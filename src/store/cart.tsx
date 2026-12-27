@@ -9,38 +9,12 @@ import {
   ReactNode,
 } from "react";
 import { Product, CartItem, CartContextType } from "@/types/products";
-
-const CART_STORAGE_KEY = "jurakuen-cart";
-
-function loadCartFromStorage(): CartItem[] {
-  if (typeof window === "undefined") return [];
-  try {
-    const raw = localStorage.getItem(CART_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (item): item is CartItem =>
-        item &&
-        typeof item === "object" &&
-        "product" in item &&
-        "quantity" in item &&
-        typeof (item as CartItem).product?.id === "number" &&
-        typeof (item as CartItem).quantity === "number",
-    );
-  } catch {
-    return [];
-  }
-}
-
-function saveCartToStorage(items: CartItem[]) {
-  if (typeof window === "undefined") return;
-  try {
-    localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(items));
-  } catch {
-    // ignore
-  }
-}
+import {
+  loadCart,
+  removePaidOrder,
+  saveCart,
+  subscribeCart,
+} from "./cart-storage";
 
 const CartContext = createContext<CartContextType>({
   cartItems: [],
@@ -48,6 +22,7 @@ const CartContext = createContext<CartContextType>({
   removeFromCart: () => {},
   updateQuantity: () => {},
   clearCart: () => {},
+  completeOrder: () => {},
   getTotalPrice: () => 0,
   getTotalQuantity: () => 0,
 });
@@ -59,13 +34,14 @@ export function CartProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     // localStorage はマウント後にしか読めない
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setCartItems(loadCartFromStorage());
+    setCartItems(loadCart());
     setHydrated(true);
+    return subscribeCart(() => setCartItems(loadCart()));
   }, []);
 
   useEffect(() => {
     if (!hydrated) return;
-    saveCartToStorage(cartItems);
+    saveCart(cartItems);
   }, [cartItems, hydrated]);
 
   const addToCart = (product: Product, quantity = 1) => {
@@ -109,6 +85,11 @@ export function CartProvider({ children }: { children: ReactNode }) {
     setCartItems([]);
   };
 
+  const completeOrder: CartContextType["completeOrder"] = (session) => {
+    const rest = removePaidOrder(session);
+    if (rest) setCartItems(rest);
+  };
+
   const getTotalPrice = () => {
     return cartItems.reduce(
       (acc, item) => acc + item.product.price * item.quantity,
@@ -128,6 +109,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
         removeFromCart,
         updateQuantity,
         clearCart,
+        completeOrder,
         getTotalPrice,
         getTotalQuantity,
       }}

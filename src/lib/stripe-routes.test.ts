@@ -4,7 +4,7 @@ import { NextRequest } from "next/server";
 import Stripe from "stripe";
 
 import { GET as getCheckout, POST as postCheckout } from "@/app/api/checkout/route";
-import { GET as getReceiptStatus } from "@/app/api/send-receipt/route";
+import { GET as getReceiptStatus, POST as postReceipt } from "@/app/api/send-receipt/route";
 
 // Stripe へは通信しない。どのクライアントから呼ばれても受けられるよう、共通のプロトタイプを差し替える
 process.env.STRIPE_SECRET_KEY = "sk_test_123";
@@ -60,6 +60,8 @@ for (const [locale, currency, unitAmount, shipping, country] of [
     assert.equal(line.price_data!.unit_amount, unitAmount(product.price));
     assert.equal(params.shipping_options![0].shipping_rate_data!.fixed_amount!.amount, shipping);
     assert.deepEqual(params.shipping_address_collection!.allowed_countries, [country]);
+    // 完了画面で、注文した分だけをカートから引くのに使う
+    assert.equal(params.metadata!.items, `${product.id}:2`);
     assert.equal(version, "2025-08-27.basil");
   });
 }
@@ -92,3 +94,120 @@ test("決済の確認: 必要な項目だけを返す", async () => {
   });
   assert.equal(version, "2025-08-27.basil");
 });
+
+// 決済の画面には決まった文だけを返し、例外の中身はサーバーのログにだけ残す
+const INNER = "internal detail sk_test_xxx";
+const stripeError = () =>
+  new Stripe.errors.StripeInvalidRequestError({
+    type: "invalid_request_error",
+    code: "resource_missing",
+    message: INNER,
+  });
+
+for (const [locale, id, expected] of [
+  ["ja", null, "決済画面を開けませんでした。時間をおいて、もう一度お試しください。"],
+  ["en", null, "We couldn't open the checkout page. Please try again later."],
+  ["ja", 999999, "カートの中に、購入できない商品があります。カートの内容を確認してください。"],
+  ["en", 999999, "Your cart contains an item that is unavailable. Please check your cart."],
+] as const) {
+  for (const [kind, error, status] of [
+    ["Stripe", stripeError, 400],
+    ["内部", () => new Error(INNER), 500],
+  ] as const) {
+    if (id && kind === "内部") continue;
+    test(`決済の作成: ${id ? "無い商品" : `${kind}のエラー`}の中身を返さない（${locale}）`, async () => {
+      const { products } = await import(`@/data/locales/${locale}`);
+      const product = products.find((p: { availableForPurchase?: boolean }) => p.availableForPurchase !== false);
+      mock.method(sessions, "create", async () => {
+        throw error();
+      });
+      const res = await postCheckout(
+        new NextRequest("https://shop.example.com/api/checkout", {
+          method: "POST",
+          headers: { referer: `https://shop.example.com/${locale}/cart` },
+          body: JSON.stringify({ items: [{ id: id ?? product.id, quantity: 1 }] }),
+        }),
+      );
+      assert.equal(res.status, status);
+      assert.deepEqual(await res.json(), id ? { error: expected, productId: id } : { error: expected });
+      const logged = (console.error as unknown as { mock: { callCount(): number } }).mock.callCount();
+      assert.equal(logged, 1);
+    });
+  }
+}
+
+for (const [kind, error, status] of [
+  ["Stripe", stripeError, 400],
+  ["内部", () => new Error(INNER), 500],
+] as const) {
+  test(`決済の確認: ${kind}のエラーの中身を返さない`, async () => {
+    mock.method(sessions, "retrieve", async () => {
+      throw error();
+    });
+    const res = await getCheckout(
+      new NextRequest("https://shop.example.com/api/checkout?session_id=cs_test_abcdefgh"),
+    );
+    assert.equal(res.status, status);
+    assert.deepEqual(await res.json(), { error: "注文の情報を取得できませんでした" });
+  });
+}
+
+test("決済の確認: 入金待ちを見分けるため、セッションの状態も返す", async () => {
+  mock.method(sessions, "retrieve", async () => ({
+    id: "cs_test_abcdefgh",
+    status: "complete",
+    payment_status: "unpaid",
+  }));
+  const res = await getCheckout(
+    new NextRequest("https://shop.example.com/api/checkout?session_id=cs_test_abcdefgh"),
+  );
+  assert.equal((await res.json()).session.status, "complete");
+});
+
+for (const [locale, emptyCart, noSession, receiptFailed, notPaid] of [
+  ["ja", "カートが空です", "注文の情報を取得できませんでした", "領収書を送信できませんでした。時間をおいて、もう一度お試しください。", "お支払いを確認できていません"],
+  ["en", "Your cart is empty.", "We couldn't load your order details.", "We couldn't send your receipt. Please try again later.", "We haven't confirmed your payment yet."],
+] as const) {
+  const headers = { referer: `https://shop.example.com/${locale}/success` };
+  const receipt = () =>
+    postReceipt(
+      new NextRequest("https://shop.example.com/api/send-receipt", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ sessionId: "cs_test_abcdefgh" }),
+      }),
+    );
+
+  test(`空のカートと session_id 無しの文は、画面の言語で返す（${locale}）`, async () => {
+    const empty = await postCheckout(
+      new NextRequest("https://shop.example.com/api/checkout", { method: "POST", headers, body: '{"items":[]}' }),
+    );
+    assert.equal(empty.status, 400);
+    assert.deepEqual(await empty.json(), { error: emptyCart });
+    const missing = await getCheckout(new NextRequest("https://shop.example.com/api/checkout", { headers }));
+    assert.equal(missing.status, 400);
+    assert.deepEqual(await missing.json(), { error: noSession });
+  });
+
+  for (const [kind, error, status] of [
+    ["Stripe", stripeError, 400],
+    ["内部", () => new Error(INNER), 500],
+  ] as const) {
+    test(`領収書の再送: ${kind}のエラーの中身を返さない（${locale}）`, async () => {
+      mock.method(sessions, "retrieve", async () => {
+        throw error();
+      });
+      const res = await receipt();
+      assert.equal(res.status, status);
+      assert.deepEqual(await res.json(), { error: receiptFailed });
+    });
+  }
+
+  test(`領収書の再送: 未払いの文は、画面の言語で返す（${locale}）`, async () => {
+    mock.method(console, "info", () => {});
+    mock.method(sessions, "retrieve", async () => ({ id: "cs_test_abcdefgh", payment_status: "unpaid" }));
+    const res = await receipt();
+    assert.equal(res.status, 400);
+    assert.deepEqual(await res.json(), { error: notPaid });
+  });
+}

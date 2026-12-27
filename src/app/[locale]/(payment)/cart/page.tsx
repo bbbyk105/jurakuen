@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { formatPrice } from "@/data";
 import { getProductById } from "@/data/utils";
+import { checkoutErrorMessage } from "@/lib/checkout-error";
 import { useTranslations } from "next-intl";
 import { useParams } from "next/navigation";
 
@@ -132,7 +133,13 @@ export default function CartPage() {
 
       if (!response.ok) {
         const errorData = await response.json();
-        throw new Error(errorData.error || t("errors.checkoutFailed"));
+        throw new Error(
+          checkoutErrorMessage(
+            errorData,
+            cartItems,
+            t("errors.checkoutFailed"),
+          ),
+        );
       }
 
       const { url } = await response.json();
